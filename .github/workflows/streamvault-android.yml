@@ -20,12 +20,15 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Build Android APK
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p android-build/src/com/streamvault/iptv android-build/classes android-build/dex android-build/res/drawable
           cd android-build
           cat > AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.streamvault.iptv" android:versionCode="3" android:versionName="1.2">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.streamvault.iptv" android:versionCode="4" android:versionName="1.3">
             <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35"/>
             <uses-permission android:name="android.permission.INTERNET"/>
             <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
@@ -128,8 +131,12 @@ jobs:
           "$BT/d8" --min-api 23 --lib "$JAR" --output dex $(find classes -name '*.class')
           zip -j unsigned.apk dex/classes.dex
           "$BT/zipalign" -f 4 unsigned.apk aligned.apk
-          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=StreamVault Test'
-          "$BT/apksigner" sign --ks test.jks --ks-pass pass:android --key-pass pass:android --out StreamVault-IPTV.apk aligned.apk
+          : "${ANDROID_KEYSTORE_BASE64:?Configure repository signing secret}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Configure repository signing password}"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.jks
+          trap 'rm -f release.jks' EXIT
+          "$BT/apksigner" sign --ks release.jks --ks-key-alias streamvault --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out StreamVault-IPTV.apk aligned.apk
           "$BT/apksigner" verify --verbose StreamVault-IPTV.apk
       - uses: actions/upload-artifact@v4
         with:
