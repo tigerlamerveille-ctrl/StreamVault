@@ -81,7 +81,9 @@ jobs:
             @Override protected void onResume(){super.onResume();web.onResume();}
           }
           EOF
-          python3 - <<'PY'
+          python3 -m venv /tmp/sv-image-env
+          /tmp/sv-image-env/bin/pip install Pillow
+          /tmp/sv-image-env/bin/python - <<'PY'
           import re,base64
           from PIL import Image,ImageDraw
           from io import BytesIO
