@@ -1,0 +1,19 @@
+const express=require('express');
+const app=express();
+app.disable('x-powered-by');
+app.get('/health',(_,res)=>res.json({status:'ok',app:'StreamVault IPTV',paypalConfigured:!!(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET)}));
+let last=0, cached=null;
+app.get('/api/paypal/check',async(_,res)=>{
+ if(Date.now()-last<60000&&cached)return res.json(cached);
+ last=Date.now();
+ try{
+ const id=process.env.PAYPAL_CLIENT_ID,secret=process.env.PAYPAL_CLIENT_SECRET;
+ if(!id||!secret){cached={ok:false,status:'not_configured'};return res.json(cached);}
+ const base=process.env.PAYPAL_MODE==='sandbox'?'https://api-m.sandbox.paypal.com':'https://api-m.paypal.com';
+ const r=await fetch(base+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(id+':'+secret).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(10000)});
+ const j=await r.json();cached={ok:r.ok&&!!j.access_token,status:r.ok&&j.access_token?'authenticated':'authentication_failed'};
+ }catch{cached={ok:false,status:'connection_failed'};}
+ res.json(cached);
+});
+app.get('/',(_,res)=>res.send(`<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StreamVault IPTV</title><style>body{background:#091426;color:white;font:20px system-ui;margin:5vw}h1{color:#62c9ff}section{display:flex;flex-wrap:wrap;gap:20px}article{background:#172b46;padding:24px;border-radius:16px;flex:1;min-width:220px}button,input,select{font:inherit;padding:12px;margin:8px 0;border-radius:8px;max-width:95%}button{background:#2768bc;color:white;border:0}button:focus,input:focus,select:focus{outline:4px solid gold}video{width:100%;max-height:60vh;background:black}small{color:#b8c9df}</style><h1>StreamVault IPTV</h1><p>Votre espace de divertissement</p><section><article><h2>IPTV Player</h2><p>14 jours gratuits</p><p>1 500 FCFA / an</p><p>5 000 FCFA à vie</p><button onclick="document.getElementById('player').scrollIntoView();document.getElementById('url').focus()">Ouvrir le lecteur de démonstration</button></article><article><h2>IPTV Premium</h2><p>15 000 FCFA / an</p><p>28 000 FCFA / 2 ans</p><small>Catalogue et activation payante non disponibles actuellement.</small></article></section><h2 id="player">Lecteur de démonstration</h2><p>Utilisez uniquement vos flux autorisés. La lecture dépend des formats pris en charge par votre navigateur.</p><input id="url" type="url" placeholder="URL HTTPS du flux"><button id="play">Lire</button><p><label>Playlist M3U locale <input id="file" type="file" accept=".m3u,.m3u8"></label></p><select id="channels" aria-label="Chaînes"><option>Choisir une chaîne</option></select><video id="video" controls playsinline></video><p id="msg" role="status"></p><small>Version web de démonstration : abonnements, contrôle des licences et applications natives non activés.</small><script>const v=document.getElementById('video'),u=document.getElementById('url'),s=document.getElementById('channels'),m=document.getElementById('msg');function play(x){try{const a=new URL(x);if(a.protocol!=='https:')throw Error();v.src=a.href;v.play().catch(()=>m.textContent='Lecture impossible ou format non pris en charge.');}catch{m.textContent='URL HTTPS valide requise.'}}document.getElementById('play').onclick=()=>play(u.value);s.onchange=()=>play(s.value);document.getElementById('file').onchange=async e=>{const f=e.target.files[0];if(!f||f.size>2000000)return;const lines=(await f.text()).split(/\\r?\\n/);s.replaceChildren(new Option('Choisir une chaîne',''));let name='';for(const line of lines){if(line.startsWith('#EXTINF'))name=line.slice(line.indexOf(',')+1);else if(line.startsWith('https://')){s.add(new Option(name||line,line.trim()));name='';}}};</script></html>`));
+app.listen(process.env.PORT||10000,'0.0.0.0');
