@@ -1,3 +1,4 @@
+if(process.env.STREAMVAULT_IPTV === 'true'){require('./iptv-server');}else{
 const express = require('express');
 const cors = require('cors');
 
@@ -178,3 +179,5 @@ app.post('/api/paypal/capture-order', async (req, res) => {
 app.listen(PORT, '0.0.0.0', () => {
   console.log('StreamVault PayPal API listening on port ' + PORT);
 });
+
+}
