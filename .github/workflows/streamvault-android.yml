@@ -16,6 +16,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Build Android APK
         shell: bash
         run: |
@@ -107,7 +109,7 @@ jobs:
           banner.save('res/drawable/banner.png')
           PY
           SDK="${ANDROID_HOME:?}"
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          test -f "$SDK/platforms/android-35/android.jar"
           BT="$SDK/build-tools/35.0.0"
           JAR="$SDK/platforms/android-35/android.jar"
           "$BT/aapt2" compile --dir res -o resources.zip
