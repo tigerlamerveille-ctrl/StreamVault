@@ -25,7 +25,7 @@ jobs:
           mkdir -p android-build/src/com/streamvault/iptv android-build/classes android-build/dex android-build/res/drawable
           cd android-build
           cat > AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.streamvault.iptv" android:versionCode="1" android:versionName="1.0">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.streamvault.iptv" android:versionCode="2" android:versionName="1.1">
             <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35"/>
             <uses-permission android:name="android.permission.INTERNET"/>
             <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
@@ -48,6 +48,9 @@ jobs:
           import android.view.*;
           public class MainActivity extends Activity {
             private WebView web;
+            private boolean landscape=false;
+            private void toggleRotation(){landscape=!landscape;setRequestedOrientation(landscape?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);}
+            private void bindRotation(){web.evaluateJavascript("(function(){var b=document.getElementById(\"landscapeToggle\");if(b&&!b.dataset.nativeRotation){b.dataset.nativeRotation=\"1\";b.addEventListener(\"click\",function(e){e.preventDefault();e.stopImmediatePropagation();location.href=\"streamvault://rotate\";},true);}})()",null); }
             private ValueCallback<Uri[]> files;
             @Override public void onCreate(Bundle state) {
               super.onCreate(state);
@@ -62,8 +65,10 @@ jobs:
               s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
               CookieManager.getInstance().setAcceptCookie(true);
               web.setWebViewClient(new WebViewClient(){
+                @Override public void onPageFinished(WebView v,String url){super.onPageFinished(v,url);bindRotation();}
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r){
                   Uri u=r.getUrl();
+                  if(r.isForMainFrame() && "streamvault".equals(u.getScheme()) && "rotate".equals(u.getHost()) && "https://streamvault-tv.onrender.com".equals(web.getUrl())){toggleRotation();return true;}
                   if("https".equals(u.getScheme()) && "streamvault-tv.onrender.com".equals(u.getHost())) return false;
                   if("https".equals(u.getScheme())) try {startActivity(new Intent(Intent.ACTION_VIEW,u));} catch(Exception ignored){}
                   return true;
