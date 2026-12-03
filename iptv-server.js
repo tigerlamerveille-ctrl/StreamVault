@@ -87,15 +87,15 @@ const relayHosts=new Set((process.env.IPTV_RELAY_HOSTS||'alpha.cloudf-nexon.xyz'
 function relayClose(s){if(s.closed)return;s.closed=true;relaySessions.delete(s.id);s.upstream?.destroy();s.request?.destroy();if(s.child&&!s.exited)s.child.kill('SIGKILL');else relayFs.rm(s.dir,{recursive:true,force:true},()=>{});}
 setInterval(()=>{for(const s of relaySessions.values())if(Date.now()-s.touch>45000||Date.now()-s.created>14400000)relayClose(s);for(const [k,t] of relayStarts)if(Date.now()-t>60000)relayStarts.delete(k)},5000).unref();
 async function relayInput(s,raw,depth=0){
- const u=new URL(raw);if(s.closed||depth>2||!['http:','https:'].includes(u.protocol)||!relayHosts.has(u.hostname)||u.username||u.password||!['','80','443'].includes(u.port)||u.href.length>4096)throw Error('source');
- const ips=await playlistDns.resolve4(u.hostname);if(s.closed||!ips.length||ips.some(ip=>!publicPlaylistIp(ip)))throw Error('source');
+ const u=new URL(raw);if(s.closed||depth>2||!['http:','https:'].includes(u.protocol)||!relayHosts.has(u.hostname)||u.username||u.password||!['','80','443'].includes(u.port)||u.href.length>4096)throw Error('relay_source');
+ const ips=await playlistDns.resolve4(u.hostname);if(s.closed||!ips.length||ips.some(ip=>!publicPlaylistIp(ip)))throw Error('relay_dns');
  await new Promise((resolve,reject)=>{
  const q=(u.protocol==='https:'?playlistHttps:playlistHttp).get(u,{family:4,autoSelectFamily:false,lookup:(host,opts,cb)=>opts.all?cb(null,[{address:ips[0],family:4}]):cb(null,ips[0],4),headers:{Accept:'*/*','Accept-Encoding':'identity'}},up=>{
  if(s.closed){up.destroy();return reject(Error('closed'))}
  if([301,302,303,307,308].includes(up.statusCode)&&up.headers.location){up.destroy();return relayInput(s,new URL(up.headers.location,u).href,depth+1).then(resolve,reject)}
- if(up.statusCode!==200||/mpegurl|text\/|json|html/i.test(up.headers['content-type']||'')){up.destroy();return reject(Error('format'))}
+ if(up.statusCode!==200){up.destroy();return reject(Error('upstream_'+up.statusCode))}if(/mpegurl|text\/|json|html/i.test(up.headers['content-type']||'')){up.destroy();return reject(Error('relay_manifest'))}
  s.upstream=up;up.on('error',()=>relayClose(s));up.pipe(s.child.stdin);resolve();
- });s.request=q;q.setTimeout(15000,()=>q.destroy());q.on('error',reject);
+ });s.request=q;q.setTimeout(20000,()=>q.destroy(Error('relay_timeout')));q.on('error',reject);
  });
 }
 app.post('/api/relay/start',route(async(req,res)=>{
@@ -107,13 +107,14 @@ app.post('/api/relay/start',route(async(req,res)=>{
  if(relaySessions.size>=1)return res.status(503).json({error:'Passerelle occupée. Réessayez.'});
  const id=crypto.randomBytes(24).toString('hex'),dir=relayFs.mkdtempSync(relayPath.join(relayOs.tmpdir(),'sv-hls-')),s={id,owner,dir,created:Date.now(),touch:Date.now(),closed:false};relaySessions.set(id,s);
  try{
- s.child=require('node:child_process').spawn(require('ffmpeg-static'),['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','pipe','-f','mpegts','-i','pipe:0','-map','0:v:0','-map','0:a:0?','-c:v','copy','-c:a','aac','-b:a','96k','-threads','1','-f','hls','-hls_time','4','-hls_list_size','5','-hls_flags','delete_segments+temp_file','-hls_segment_filename',relayPath.join(dir,'seg%d.ts'),relayPath.join(dir,'index.m3u8')],{stdio:['pipe','ignore','ignore']});
+ s.child=require('node:child_process').spawn(require('ffmpeg-static'),['-nostdin','-hide_banner','-loglevel','info','-protocol_whitelist','pipe','-probesize','5000000','-analyzeduration','5000000','-i','pipe:0','-map','0:v:0','-map','0:a:0?','-vf','scale=w=640:h=360:force_original_aspect_ratio=decrease:force_divisible_by=2','-c:v','libx264','-preset','ultrafast','-tune','zerolatency','-pix_fmt','yuv420p','-profile:v','baseline','-r','25','-g','50','-b:v','650k','-maxrate','800k','-bufsize','1600k','-c:a','aac','-b:a','96k','-threads','1','-f','hls','-hls_time','4','-hls_list_size','5','-hls_flags','delete_segments+temp_file','-hls_segment_filename',relayPath.join(dir,'seg%d.ts'),relayPath.join(dir,'index.m3u8')],{stdio:['pipe','ignore','pipe']});
+ s.child.stderr.on('data',chunk=>{const t=chunk.toString();if(/Invalid data|could not find codec|Unknown decoder/i.test(t))s.failure='relay_codec';else if(/Cannot allocate memory|Error initializing output|Error while opening encoder/i.test(t))s.failure='relay_encoder';});
  s.child.stdin.on('error',()=>relayClose(s));s.child.on('error',()=>relayClose(s));s.child.on('close',()=>{s.exited=true;relayClose(s);relayFs.rm(dir,{recursive:true,force:true},()=>{})});
  await relayInput(s,u.href);
- const until=Date.now()+25000;while(!s.closed&&Date.now()<until&&!relayFs.existsSync(relayPath.join(dir,'index.m3u8')))await new Promise(r=>setTimeout(r,300));
- if(s.closed||!relayFs.existsSync(relayPath.join(dir,'index.m3u8')))throw Error('timeout');
+ const until=Date.now()+35000;while(!s.closed&&Date.now()<until&&!relayFs.existsSync(relayPath.join(dir,'index.m3u8')))await new Promise(r=>setTimeout(r,300));
+ if(s.closed||!relayFs.existsSync(relayPath.join(dir,'index.m3u8')))throw Error(s.failure||'relay_timeout');
  res.json({id,url:'/api/relay/'+id+'/index.m3u8'});
- }catch{relayClose(s);res.status(502).json({error:'Flux MPEG-TS indisponible ou incompatible'})}
+ }catch(e){const code=s.failure||e.message;relayClose(s);const messages={relay_source:'Adresse ou redirection non autorisée',relay_dns:'Adresse fournisseur non accessible',relay_manifest:'Le fournisseur renvoie une playlist ou une réponse texte, pas un flux vidéo direct',relay_codec:'Format vidéo non reconnu par FFmpeg',relay_encoder:'Encodeur indisponible ou ressources insuffisantes',relay_timeout:'Délai de réception ou conversion dépassé',upstream_401:'Authentification fournisseur refusée',upstream_403:'Accès refusé par le fournisseur',upstream_404:'Chaîne introuvable chez le fournisseur',upstream_429:'Limite de connexions fournisseur atteinte'};res.status(502).json({error:messages[code]||'Connexion vidéo interrompue',code:Object.hasOwn(messages,code)?code:'relay_failed'})}
 }));
 app.get('/api/relay/:id/:file',(req,res)=>{const s=relaySessions.get(req.params.id);if(!s||s.owner!==device(req,res)||! /^(index\.m3u8|seg\d+\.ts)$/.test(req.params.file))return res.status(404).end();s.touch=Date.now();res.set('Cache-Control','no-store');res.type(req.params.file.endsWith('.ts')?'video/mp2t':'application/vnd.apple.mpegurl');res.sendFile(req.params.file,{root:s.dir},err=>{if(err&&!res.headersSent)res.status(404).end()})});
 app.post('/api/relay/stop',(req,res)=>{const s=relaySessions.get(req.body.id);if(s&&s.owner===device(req,res))relayClose(s);res.json({ok:true})});
