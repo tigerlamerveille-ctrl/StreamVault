@@ -17,6 +17,7 @@
     "qrcode": "^1.5.4",
     "hls.js": "^1.6.0",
     "geoip-lite": "^1.4.10",
-    "mpegts.js": "^1.8.0"
+    "mpegts.js": "^1.8.0",
+    "ffmpeg-static": "^5.2.0"
   }
 }
